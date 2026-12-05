@@ -5,6 +5,7 @@ plugins {
     id("com.google.devtools.ksp")
 }
 val releaseKey = providers.environmentVariable("TUNESPHERE_KEYSTORE_FILE")
+val media3Version = "1.6.1"
 val appLabel = providers.gradleProperty("tunesphereLabel").orElse("TuneSphere")
 
 android {
@@ -14,8 +15,8 @@ android {
         applicationId = "com.personalmusic.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.2.1"
+        versionCode = 4
+        versionName = "0.2.2"
         resValue("string", "app_name", appLabel.get())
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -57,8 +58,8 @@ dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.02.00"))
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
-    implementation("androidx.media3:media3-exoplayer:1.5.1")
-    implementation("androidx.media3:media3-session:1.5.1")
-    implementation("androidx.media3:media3-datasource-okhttp:1.5.1")
+    implementation("androidx.media3:media3-exoplayer:$media3Version")
+    implementation("androidx.media3:media3-session:$media3Version")
+    implementation("androidx.media3:media3-datasource-okhttp:$media3Version")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }

@@ -10,9 +10,11 @@ import androidx.room.Room
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
 import com.personalmusic.player.drive.driveTrackUri
 import com.personalmusic.player.library.LibraryDatabase
 import com.personalmusic.player.library.LibraryRepository
@@ -79,13 +81,60 @@ class LibraryDeviceTest {
     }
 
     @Test
-    fun playsLocalAudioInBackgroundAndRecordsHistory() = runBlocking {
-        val file = createWave("playback.wav")
-        val track = Track("device-test-track", "Playback test", Uri.fromFile(file).toString())
+    fun advancesTracksWithAnotherAppOpenAndTheScreenOff() = runBlocking {
+        val firstFile = createWave("background-first.wav", seconds = 12)
+        val nextFile = createWave("background-next.wav", seconds = 30)
+        val first = Track("background-first", "First track", Uri.fromFile(firstFile).toString())
+        val next = Track("background-next", "Next track", Uri.fromFile(nextFile).toString())
+        val dao = context.graph.library.dao
+        dao.clearHistory()
+        dao.saveTracks(listOf(first, next))
         try {
-            verifyPlayback(track, background = true)
+            ActivityScenario.launch(MainActivity::class.java).use { activity ->
+                withController { controller ->
+                    controller.setMediaItems(listOf(first.mediaItem(), next.mediaItem()), 0, C.TIME_UNSET)
+                    controller.prepare()
+                    controller.play()
+                    awaitPlaying(controller)
+                }
+                shell("am start -a android.settings.SETTINGS")
+                withTimeout(10_000) {
+                    while (activity.state.isAtLeast(Lifecycle.State.STARTED)) delay(100)
+                }
+                awaitForegroundPlayback()
+
+                val power = requireNotNull(context.getSystemService(PowerManager::class.java))
+                shell("input keyevent KEYCODE_SLEEP")
+                try {
+                    withTimeout(5_000) {
+                        while (power.isInteractive) delay(50)
+                    }
+                    // The session must advance before a controller reconnects.
+                    withTimeout(25_000) { dao.history().first { entries -> entries.any { it.trackId == next.id } } }
+                    awaitForegroundPlayback()
+
+                    withController { controller ->
+                        assertEquals(next.id, controller.currentMediaItem?.mediaId)
+                        assertTrue("The second track must be playing with the screen off.", controller.isPlaying)
+                        withContext(Dispatchers.IO) { shell("cmd media_session dispatch pause") }
+                        withTimeout(5_000) {
+                            while (controller.playWhenReady) delay(100)
+                        }
+                        awaitForegroundPlayback()
+                        withContext(Dispatchers.IO) { shell("cmd media_session dispatch play") }
+                        awaitPlaying(controller)
+                        controller.pause()
+                        controller.clearMediaItems()
+                    }
+                } finally {
+                    shell("input keyevent KEYCODE_WAKEUP")
+                    shell("wm dismiss-keyguard")
+                    shell("input keyevent KEYCODE_HOME")
+                }
+            }
         } finally {
-            file.delete()
+            firstFile.delete()
+            nextFile.delete()
         }
     }
 
@@ -100,95 +149,73 @@ class LibraryDeviceTest {
         try {
             assertEquals(null, context.graph.settings.values.value.account)
             verifyPlayback(Track(id, "Saved Drive test", id, driveAccount = account,
-                driveFileId = "offline-test-file"), background = false)
+                driveFileId = "offline-test-file"))
         } finally {
             source.delete()
             saved.delete()
         }
     }
 
-    private suspend fun verifyPlayback(track: Track, background: Boolean) {
+    private suspend fun verifyPlayback(track: Track) {
         val dao = context.graph.library.dao
         dao.clearHistory()
         dao.saveTracks(listOf(track))
-        ActivityScenario.launch(MainActivity::class.java).use { activity ->
-            val future = withContext(Dispatchers.Main) {
-                val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
-                MediaController.Builder(context, token).buildAsync()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            withController { controller ->
+                controller.setMediaItem(track.mediaItem())
+                controller.prepare()
+                controller.play()
+                awaitPlaying(controller)
+                assertEquals(track.id, controller.currentMediaItem?.mediaId)
+                controller.repeatMode = Player.REPEAT_MODE_ONE
+                controller.shuffleModeEnabled = true
+                controller.pause()
+                controller.clearMediaItems()
             }
-            try {
-                val controller = future.get(10, TimeUnit.SECONDS)
-                withContext(Dispatchers.Main) {
-                    controller.setMediaItem(track.mediaItem())
-                    controller.prepare()
-                    controller.play()
-                    withTimeout(15_000) {
-                        while (!controller.isPlaying && controller.playerError == null) delay(50)
-                    }
-                    assertTrue(controller.playerError?.toString(), controller.isPlaying)
-                    assertEquals(track.id, controller.currentMediaItem?.mediaId)
-                    controller.repeatMode = Player.REPEAT_MODE_ONE
-                    controller.shuffleModeEnabled = true
-                }
-                if (background) {
-                    val position = withContext(Dispatchers.Main) { controller.currentPosition }
-                    activity.moveToState(Lifecycle.State.CREATED)
-                    withContext(Dispatchers.Main) {
-                        withTimeout(5_000) {
-                            while (!controller.isPlaying || controller.currentPosition <= position) delay(100)
-                        }
-                        assertEquals(Player.REPEAT_MODE_ONE, controller.repeatMode)
-                        assertTrue(controller.shuffleModeEnabled)
-                    }
-                    verifySystemControls(controller)
-                }
-                withContext(Dispatchers.Main) {
-                    controller.pause()
-                    controller.clearMediaItems()
-                }
-                val history = withTimeout(10_000) { dao.history().first { it.isNotEmpty() } }
-                assertEquals(track.id, history.first().trackId)
-            } finally {
-                withContext(Dispatchers.Main) { MediaController.releaseFuture(future) }
-            }
+            val history = withTimeout(10_000) { dao.history().first { it.isNotEmpty() } }
+            assertEquals(track.id, history.first().trackId)
         }
     }
 
-    private suspend fun verifySystemControls(controller: MediaController) {
-        val power = requireNotNull(context.getSystemService(PowerManager::class.java))
-        shell("input keyevent KEYCODE_SLEEP")
+    private suspend fun withController(block: suspend (MediaController) -> Unit) {
+        val future: ListenableFuture<MediaController> = withContext(Dispatchers.Main) {
+            val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
+            MediaController.Builder(context, token).buildAsync()
+        }
         try {
-            withTimeout(5_000) {
-                while (power.isInteractive) delay(50)
-            }
-            shell("cmd media_session dispatch pause")
-            withContext(Dispatchers.Main) {
-                withTimeout(5_000) {
-                    while (controller.playWhenReady) delay(100)
-                }
-            }
-            shell("cmd media_session dispatch play")
-            withContext(Dispatchers.Main) {
-                withTimeout(5_000) {
-                    while (!controller.isPlaying) delay(100)
-                }
-            }
+            val controller = withContext(Dispatchers.IO) { future.get(10, TimeUnit.SECONDS) }
+            withContext(Dispatchers.Main) { block(controller) }
         } finally {
-            shell("input keyevent KEYCODE_WAKEUP")
-            shell("wm dismiss-keyguard")
+            withContext(Dispatchers.Main) { MediaController.releaseFuture(future) }
         }
     }
 
-    private fun shell(command: String) {
+    private suspend fun awaitPlaying(controller: MediaController) {
+        withTimeout(15_000) {
+            while (!controller.isPlaying && controller.playerError == null) delay(50)
+        }
+        assertTrue(controller.playerError?.toString(), controller.isPlaying)
+    }
+
+    private suspend fun awaitForegroundPlayback() {
+        withContext(Dispatchers.IO) {
+            withTimeout(5_000) {
+                val service = "${context.packageName}/.playback.PlaybackService"
+                while (!shell("dumpsys activity services $service").contains("isForeground=true")) delay(100)
+            }
+        }
+    }
+
+    private fun shell(command: String): String {
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
-        ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).use {
-            it.readBytes()
+        return ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).use {
+            it.readBytes().decodeToString()
         }
     }
 
-    private fun createWave(name: String): File {
+    private fun createWave(name: String, seconds: Int = 6): File {
         val sampleRate = 8_000
-        val size = sampleRate * 2 * 6
+        val size = sampleRate * 2 * seconds
         val data = ByteBuffer.allocate(44 + size).order(ByteOrder.LITTLE_ENDIAN)
         data.put("RIFF".toByteArray()).putInt(36 + size).put("WAVEfmt ".toByteArray())
         data.putInt(16).putShort(1).putShort(1).putInt(sampleRate).putInt(sampleRate * 2)

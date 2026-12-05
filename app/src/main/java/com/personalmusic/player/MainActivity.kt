@@ -16,6 +16,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.android.gms.common.AccountPicker
+import com.google.common.util.concurrent.ListenableFuture
 import com.personalmusic.player.playback.PlaybackService
 import com.personalmusic.player.ui.DriveImportFeedback
 import com.personalmusic.player.ui.LibraryViewModel
@@ -25,10 +26,7 @@ class MainActivity : ComponentActivity() {
     private val model by lazy { ViewModelProvider(this)[LibraryViewModel::class.java] }
     private var controller by mutableStateOf<MediaController?>(null)
     private var playbackFailed by mutableStateOf(false)
-    private val connection by lazy {
-        val session = SessionToken(this, ComponentName(this, PlaybackService::class.java))
-        MediaController.Builder(this, session).buildAsync()
-    }
+    private var connection: ListenableFuture<MediaController>? = null
 
     private val consent = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
         model.finishAuthorization(it.data, it.resultCode == RESULT_OK)
@@ -47,13 +45,29 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        connection.addListener({
-            if (!isDestroyed) {
-                controller = runCatching { connection.get() }.getOrNull()
+        setContent { TuneSphereScreen(model, controller, playbackFailed, ::pickAccount) }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        playbackFailed = false
+        val session = SessionToken(this, ComponentName(this, PlaybackService::class.java))
+        val pending = MediaController.Builder(this, session).buildAsync()
+        connection = pending
+        pending.addListener({
+            if (connection === pending) {
+                controller = runCatching { pending.get() }.getOrNull()
                 playbackFailed = controller == null
             }
         }, ContextCompat.getMainExecutor(this))
-        setContent { TuneSphereScreen(model, controller, playbackFailed, ::pickAccount) }
+    }
+
+    override fun onStop() {
+        val pending = connection
+        connection = null
+        controller = null
+        pending?.let(MediaController::releaseFuture)
+        super.onStop()
     }
 
     private fun pickAccount() {
@@ -68,8 +82,4 @@ class MainActivity : ComponentActivity() {
             }
     }
 
-    override fun onDestroy() {
-        MediaController.releaseFuture(connection)
-        super.onDestroy()
-    }
 }
