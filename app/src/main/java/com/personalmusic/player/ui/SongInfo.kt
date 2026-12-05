@@ -13,8 +13,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -29,8 +32,9 @@ fun SongInfoDialog(
     load: suspend (Track, Boolean) -> AudioDetails,
     close: () -> Unit,
 ) {
-    val details by produceState<AudioDetails?>(null, track, download.saved) {
-        value = load(track, download.saved)
+    var details by remember(track, download.saved) { mutableStateOf<AudioDetails?>(null) }
+    LaunchedEffect(track, download.saved) {
+        details = load(track, download.saved)
     }
     val context = LocalContext.current
     AlertDialog(

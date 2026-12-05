@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Refresh
@@ -347,11 +348,15 @@ private fun TrackRow(
     }
     Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         TextButton(onClick = play, enabled = canPlay, modifier = Modifier.weight(1f)) {
-            Column(Modifier.fillMaxWidth()) {
-                Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = if (current) MaterialTheme.colorScheme.primary else Color.Unspecified)
-                val details = listOfNotNull(track.artist.ifBlank { null }, state).joinToString(" · ")
-                if (details.isNotEmpty()) Text(details, style = MaterialTheme.typography.bodySmall)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(if (current) Icons.Filled.MusicNote else Icons.Filled.PlayArrow, contentDescription = null)
+                Column(Modifier.weight(1f)) {
+                    Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = if (current) MaterialTheme.colorScheme.primary else Color.Unspecified)
+                    val details = listOfNotNull(track.artist.ifBlank { null }, state).joinToString(" · ")
+                    if (details.isNotEmpty()) Text(details, style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
         if (favourite) Icon(Icons.Filled.Favorite, contentDescription = "Favourite",
