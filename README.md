@@ -11,7 +11,7 @@ Use JDK 17 and Android SDK Platform 35 with Build Tools 35.0.0. The wrapper down
 ./gradlew :app:connectedDebugAndroidTest
 ```
 
-GitHub Actions builds the debug APK, runs emulator tests, and verifies release signing with a temporary test key. The downloadable APK names include the app version, such as `TuneSphere-0.2.1-debug.apk` and `TuneSphere-0.2.1-release.apk`. Install the extracted debug APK with `adb install -r TuneSphere-0.2.1-debug.apk`, substituting the filename you downloaded. Android requires matching signing certificates for updates, so a debug build and a release build of the same application ID cannot replace each other.
+GitHub Actions builds the debug APK, runs emulator tests, and verifies release signing with a temporary test key. The downloadable APK names include the app version, such as `TuneSphere-0.2.1-debug.apk` and `TuneSphere-0.2.1-release.apk`. Use CI debug APKs for testing. For data-preserving updates on a phone, use the signed APKs from GitHub Releases.
 
 ## Google Drive
 
@@ -26,6 +26,12 @@ The Android OAuth registration associates the package and signing certificate wi
 
 Change the title inside the app in **Settings → Appearance**. Set `-PtunesphereLabel="Your Name"` or the GitHub Actions variable `TUNESPHERE_LABEL` to change the installed app’s launcher label at build time. Replace `app/src/main/res/drawable/ic_tunesphere.xml` to change the launcher icon. Keep `com.personalmusic.player` stable for APK updates and OAuth registration.
 
+## Versions and updates
+
+Every user-facing addition, feature change, or fix raises both `versionName` and `versionCode` in `app/build.gradle.kts`. CI checks these values against the previous commit or pull request base when the Android app changes.
+
+Keep the application ID and the release signing key for the life of the app. Install each newer release APK over the installed release to retain the existing library and settings. Earlier CI debug builds with a different signing certificate need a verified backup and restore before moving to the signed releases.
+
 ## Signed release
 
 Configure these GitHub Actions repository secrets with the durable release keystore you keep for app updates.
@@ -37,7 +43,9 @@ Configure these GitHub Actions repository secrets with the durable release keyst
 | `TUNESPHERE_KEY_ALIAS` | Release key alias |
 | `TUNESPHERE_KEY_PASSWORD` | Release key password |
 
-After the acceptance checks pass, tag the tested commit with its matching version, such as `v0.2.0`. The release workflow packages and verifies the release-signed APK, saves its SHA-256 checksum, and attaches both files to a **draft** GitHub Release. Keep the same release key for future versions. To sign locally, set `TUNESPHERE_KEYSTORE_FILE` to the absolute keystore path and supply the three password/alias environment variables above.
+To pin the expected signing identity, set the GitHub Actions repository variable `TUNESPHERE_RELEASE_CERT_SHA256` to the public certificate SHA-256 from `apksigner verify --print-certs`. The release workflow checks that fingerprint when configured.
+
+After the acceptance checks pass, tag the tested commit with its matching version, such as `v0.2.1`. The release workflow packages and verifies the release-signed APK, saves its SHA-256 checksum, and attaches both files to a **draft** GitHub Release. Keep the same release key for future versions. To sign locally, set `TUNESPHERE_KEYSTORE_FILE` to the absolute keystore path and supply the three password/alias environment variables above.
 
 ## Architecture and acceptance checks
 

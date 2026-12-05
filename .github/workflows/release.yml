@@ -25,6 +25,7 @@ jobs:
           TUNESPHERE_KEY_ALIAS: ${{ secrets.TUNESPHERE_KEY_ALIAS }}
           TUNESPHERE_KEY_PASSWORD: ${{ secrets.TUNESPHERE_KEY_PASSWORD }}
           ORG_GRADLE_PROJECT_tunesphereLabel: ${{ vars.TUNESPHERE_LABEL || 'TuneSphere' }}
+          TUNESPHERE_RELEASE_CERT_SHA256: ${{ vars.TUNESPHERE_RELEASE_CERT_SHA256 }}
         run: |
           set -euo pipefail
           : "${TUNESPHERE_KEYSTORE_BASE64:?Configure the release keystore secret}"
@@ -38,9 +39,23 @@ jobs:
           unset TUNESPHERE_KEYSTORE_BASE64
           ./gradlew --no-daemon :app:lintRelease :app:testReleaseUnitTest :app:assembleRelease
           apk="$(python3 scripts/stage-apk.py release "$RUNNER_TEMP/tunesphere-release")"
+          expected_filename="TuneSphere-${GITHUB_REF_NAME#v}-release.apk"
+          if [[ "$(basename "$apk")" != "$expected_filename" ]]; then
+            echo "Release tag $GITHUB_REF_NAME does not match the APK version."
+            exit 1
+          fi
           apk_signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
           test -x "$apk_signer"
-          "$apk_signer" verify --verbose --print-certs "$apk"
+          signature="$("$apk_signer" verify --verbose --print-certs "$apk")"
+          printf '%s\n' "$signature"
+          if [[ -n "$TUNESPHERE_RELEASE_CERT_SHA256" ]]; then
+            actual="$(awk -F ': ' '/^Signer #1 certificate SHA-256 digest: / { print $2 }' <<< "$signature")"
+            expected="${TUNESPHERE_RELEASE_CERT_SHA256//:/}"
+            if [[ ! "$actual" =~ ^[[:xdigit:]]{64}$ || "${actual,,}" != "${expected,,}" ]]; then
+              echo "APK signing certificate differs from the configured release certificate."
+              exit 1
+            fi
+          fi
           (cd "$(dirname "$apk")" && name="$(basename "$apk")" && sha256sum "$name" > "$name.sha256")
       - uses: actions/upload-artifact@v4
         with:
