@@ -3,6 +3,8 @@ package com.personalmusic.player
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.os.PowerManager
 import androidx.lifecycle.Lifecycle
 import androidx.room.Room
 import androidx.test.core.app.ActivityScenario
@@ -49,19 +51,24 @@ class LibraryDeviceTest {
             val second = Uri.fromFile(createWave("second.wav")).toString()
             prefs.edit().clear().putStringSet("uris", setOf(first, second))
                 .putStringSet("favourites", setOf(second))
-                .putString("playlists", JSONObject().put("Road trip", JSONArray(listOf(second, first))).toString())
+                .putString("playlists", JSONObject()
+                    .put("Road trip", JSONArray(listOf(second, first)))
+                    .put("road trip", JSONArray(listOf(first))).toString())
                 .apply()
             val repo = LibraryRepository(db, LocalMusicSource(context), prefs)
             repo.migrateLocalLibrary()
             repo.migrateLocalLibrary()
             val dao = repo.dao
-            val playlist = dao.playlists().first().single()
-            assertEquals("Road trip", playlist.name)
-            assertEquals(listOf(second, first), dao.playlistTracks().first().map { it.trackId })
+            val playlists = dao.playlists().first()
+            assertEquals(setOf("Road trip", "road trip"), playlists.map { it.name }.toSet())
+            val playlist = playlists.single { it.name == "Road trip" }
+            assertEquals(listOf(second, first),
+                dao.playlistTracks().first().filter { it.playlistId == playlist.id }.map { it.trackId })
             assertEquals(listOf(second), dao.favourites().first())
             assertEquals(2, dao.tracks().first().size)
             dao.addPlaylistTrack(playlist.id, second)
-            assertEquals(2, dao.playlistTracks().first().size)
+            assertEquals(2, dao.playlistTracks().first().count { it.playlistId == playlist.id })
+            dao.deletePlaylist(playlists.single { it.name == "road trip" }.id)
             val other = dao.createPlaylist(Playlist(name = "Other"))
             dao.addPlaylistTrack(other, first)
             dao.deletePlaylist(playlist.id)
@@ -133,6 +140,7 @@ class LibraryDeviceTest {
                         assertEquals(Player.REPEAT_MODE_ONE, controller.repeatMode)
                         assertTrue(controller.shuffleModeEnabled)
                     }
+                    verifySystemControls(controller)
                 }
                 withContext(Dispatchers.Main) {
                     controller.pause()
@@ -143,6 +151,38 @@ class LibraryDeviceTest {
             } finally {
                 withContext(Dispatchers.Main) { MediaController.releaseFuture(future) }
             }
+        }
+    }
+
+    private suspend fun verifySystemControls(controller: MediaController) {
+        val power = context.getSystemService(PowerManager::class.java)
+        shell("input keyevent KEYCODE_SLEEP")
+        try {
+            withTimeout(5_000) {
+                while (power.isInteractive) delay(50)
+            }
+            shell("cmd media_session dispatch pause")
+            withContext(Dispatchers.Main) {
+                withTimeout(5_000) {
+                    while (controller.playWhenReady) delay(100)
+                }
+            }
+            shell("cmd media_session dispatch play")
+            withContext(Dispatchers.Main) {
+                withTimeout(5_000) {
+                    while (!controller.isPlaying) delay(100)
+                }
+            }
+        } finally {
+            shell("input keyevent KEYCODE_WAKEUP")
+            shell("wm dismiss-keyguard")
+        }
+    }
+
+    private fun shell(command: String) {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).use {
+            it.readBytes()
         }
     }
 

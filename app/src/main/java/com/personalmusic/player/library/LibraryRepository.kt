@@ -48,9 +48,8 @@ class LibraryRepository(
             legacy.getStringSet("favourites", emptySet()).orEmpty().forEach {
                 dao.addFavourite(Favourite(it))
             }
-            val playlistIds = mutableMapOf<String, Long>()
             playlists.keys().forEach { name ->
-                val id = playlistIds.getOrPut(name.lowercase()) { dao.createPlaylist(Playlist(name = name)) }
+                val id = dao.createPlaylist(Playlist(name = name))
                 val entries = playlists.optJSONArray(name) ?: return@forEach
                 for (index in 0 until entries.length()) {
                     val trackId = entries.optString(index)

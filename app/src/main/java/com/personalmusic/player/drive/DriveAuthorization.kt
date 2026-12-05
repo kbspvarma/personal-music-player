@@ -24,6 +24,7 @@ class DriveAuthorization(context: Context) {
 
     private fun request(email: String) = AuthorizationRequest.builder()
         .setAccount(Account(email, "com.google"))
+        .setOptOutOfIncludeGrantedScopes(true)
         .setRequestedScopes(listOf(Scope(DRIVE_SCOPE)))
         .build()
 

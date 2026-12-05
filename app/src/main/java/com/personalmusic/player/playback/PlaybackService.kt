@@ -92,8 +92,11 @@ class PlaybackService : MediaSessionService() {
             val result = SettableFuture.create<MutableList<MediaItem>>()
             val job = scope.launch {
                 try {
+                    val tracks = mediaItems.map(MediaItem::mediaId).distinct().chunked(500)
+                        .flatMap { ids -> graph.library.dao.tracksById(ids) }
+                        .associateBy(Track::id)
                     val resolved = mediaItems.map { item ->
-                        requireNotNull(graph.library.dao.track(item.mediaId)) { "Track unavailable." }.mediaItem()
+                        requireNotNull(tracks[item.mediaId]) { "Track unavailable." }.mediaItem()
                     }
                     result.set(resolved.toMutableList())
                 } catch (failure: Exception) {

@@ -30,6 +30,22 @@ jobs:
           name: TuneSphere-debug
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+      - name: Check release packaging with a temporary signing key
+        run: |
+          set -euo pipefail
+          umask 077
+          export TUNESPHERE_KEYSTORE_FILE="$RUNNER_TEMP/tunesphere-signing-test.p12"
+          export TUNESPHERE_KEY_ALIAS="tunesphere-ci"
+          export TUNESPHERE_STORE_PASSWORD="$(openssl rand -hex 24)"
+          export TUNESPHERE_KEY_PASSWORD="$TUNESPHERE_STORE_PASSWORD"
+          trap 'rm -f "$TUNESPHERE_KEYSTORE_FILE"' EXIT
+          keytool -genkeypair -storetype PKCS12 -keystore "$TUNESPHERE_KEYSTORE_FILE" \
+            -storepass "$TUNESPHERE_STORE_PASSWORD" -alias "$TUNESPHERE_KEY_ALIAS" \
+            -keyalg RSA -keysize 2048 -validity 2 -dname 'CN=TuneSphere CI'
+          gradle --no-daemon :app:lintRelease :app:testReleaseUnitTest :app:assembleRelease
+          apk_signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          test -x "$apk_signer"
+          "$apk_signer" verify --verbose app/build/outputs/apk/release/app-release.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with:

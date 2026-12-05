@@ -11,7 +11,7 @@ gradle :app:lintDebug :app:testDebugUnitTest :app:assembleDebug
 gradle :app:connectedDebugAndroidTest
 ```
 
-GitHub Actions builds the debug APK and runs emulator tests. Install the CI debug APK with `adb install -r app-debug.apk`. Android requires matching signing certificates for updates, so a debug build and a release build of the same application ID cannot replace each other.
+GitHub Actions builds the debug APK, runs emulator tests, and verifies release signing with a temporary test key. Install the CI debug APK with `adb install -r app-debug.apk`. Android requires matching signing certificates for updates, so a debug build and a release build of the same application ID cannot replace each other.
 
 ## Google Drive
 
@@ -28,7 +28,7 @@ Change the title inside the app in **Settings → Appearance**. Set `-Ptunespher
 
 ## Signed release
 
-Configure these GitHub Actions repository or environment secrets using a durable release keystore kept by the owner:
+Configure these GitHub Actions repository secrets with the durable release keystore you keep for app updates.
 
 | Secret | Value |
 | --- | --- |
@@ -49,9 +49,10 @@ After the acceptance checks pass, tag the tested commit with its matching versio
 | Check | Coverage |
 | --- | --- |
 | Legacy library migration and ordered playlist membership | Android instrumentation |
-| Local Media3 playback and history capture | Android instrumentation |
+| Local Media3 playback, history capture, and playback of an existing offline copy with no account | Android instrumentation |
 | Folder link normalization, invalid links and binary audio filtering | JVM tests |
 | Local file picking, search, favourites, playlist editing, queue, themes and branding | Interactive Android smoke test |
-| Background playback and lock-screen play/pause/skip | Android device smoke test |
+| Background playback and system play/pause commands with the screen off | Android instrumentation |
+| Lock-screen media card and skip controls | Interactive Android device smoke test |
 | Live Google account switching, folder scan, streaming/seek and offline playback in airplane mode | Google-authorized Android device smoke test |
 | Upgrade and signature verification for a release build | Release APK and Android device smoke test |

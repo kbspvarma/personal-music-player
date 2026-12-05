@@ -1,6 +1,5 @@
 package com.personalmusic.player.library
 
-import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -32,7 +31,7 @@ data class Favourite(@PrimaryKey val trackId: String)
 @Entity(tableName = "playlists", indices = [Index(value = ["name"], unique = true)])
 data class Playlist(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    @ColumnInfo(collate = ColumnInfo.NOCASE) val name: String,
+    val name: String,
 )
 
 @Entity(
@@ -57,6 +56,9 @@ interface LibraryDao {
 
     @Query("SELECT * FROM tracks WHERE id = :id")
     suspend fun track(id: String): Track?
+
+    @Query("SELECT * FROM tracks WHERE id IN (:ids)")
+    suspend fun tracksById(ids: List<String>): List<Track>
 
     @Upsert
     suspend fun saveTracks(tracks: List<Track>)
