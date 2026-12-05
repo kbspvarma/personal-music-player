@@ -1,0 +1,73 @@
+name: Android signed release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Check and build release APK
+        env:
+          TUNESPHERE_KEYSTORE_BASE64: ${{ secrets.TUNESPHERE_KEYSTORE_BASE64 }}
+          TUNESPHERE_STORE_PASSWORD: ${{ secrets.TUNESPHERE_STORE_PASSWORD }}
+          TUNESPHERE_KEY_ALIAS: ${{ secrets.TUNESPHERE_KEY_ALIAS }}
+          TUNESPHERE_KEY_PASSWORD: ${{ secrets.TUNESPHERE_KEY_PASSWORD }}
+          ORG_GRADLE_PROJECT_tunesphereLabel: ${{ vars.TUNESPHERE_LABEL || 'TuneSphere' }}
+        run: |
+          set -euo pipefail
+          : "${TUNESPHERE_KEYSTORE_BASE64:?Configure the release keystore secret}"
+          : "${TUNESPHERE_STORE_PASSWORD:?Configure the store password secret}"
+          : "${TUNESPHERE_KEY_ALIAS:?Configure the release key alias secret}"
+          : "${TUNESPHERE_KEY_PASSWORD:?Configure the key password secret}"
+          umask 077
+          export TUNESPHERE_KEYSTORE_FILE="$RUNNER_TEMP/tunesphere-release.keystore"
+          trap 'rm -f "$TUNESPHERE_KEYSTORE_FILE"' EXIT
+          printf '%s' "$TUNESPHERE_KEYSTORE_BASE64" | base64 --decode > "$TUNESPHERE_KEYSTORE_FILE"
+          unset TUNESPHERE_KEYSTORE_BASE64
+          gradle --no-daemon :app:lintRelease :app:testReleaseUnitTest :app:assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/TuneSphere.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/TuneSphere.apk"
+          (cd "$RUNNER_TEMP" && sha256sum TuneSphere.apk > TuneSphere.apk.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TuneSphere-signed-release
+          path: |
+            ${{ runner.temp }}/TuneSphere.apk
+            ${{ runner.temp }}/TuneSphere.apk.sha256
+          if-no-files-found: error
+  draft:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: TuneSphere-signed-release
+      - name: Attach APK to draft GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            test "$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft')" = true
+            gh release upload "$RELEASE_TAG" TuneSphere.apk TuneSphere.apk.sha256 --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$RELEASE_TAG" TuneSphere.apk TuneSphere.apk.sha256 --verify-tag --draft --generate-notes --repo "$GITHUB_REPOSITORY"
+          fi
