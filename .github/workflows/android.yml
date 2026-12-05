@@ -23,10 +23,12 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
       - run: ./gradlew --no-daemon :app:lintDebug :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Name debug APK for distribution
+        run: python3 scripts/stage-apk.py debug "$RUNNER_TEMP/tunesphere-debug"
       - uses: actions/upload-artifact@v4
         with:
           name: TuneSphere-debug
-          path: app/build/outputs/apk/debug/*.apk
+          path: ${{ runner.temp }}/tunesphere-debug/*.apk
           if-no-files-found: error
       - name: Check release packaging with a temporary signing key
         run: |
@@ -43,7 +45,8 @@ jobs:
           ./gradlew --no-daemon :app:lintRelease :app:testReleaseUnitTest :app:assembleRelease
           apk_signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
           test -x "$apk_signer"
-          "$apk_signer" verify --verbose app/build/outputs/apk/release/app-release.apk
+          apk="$(python3 scripts/stage-apk.py release "$RUNNER_TEMP/tunesphere-signing-check")"
+          "$apk_signer" verify --verbose "$apk"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
