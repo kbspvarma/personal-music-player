@@ -6,6 +6,9 @@ import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.IOException
+
+data class LocalImportItem(val alreadyAdded: Boolean = false, val failure: String? = null)
 
 class LibraryRepository(
     private val db: LibraryDatabase,
@@ -14,10 +17,21 @@ class LibraryRepository(
 ) {
     val dao = db.library()
 
-    suspend fun import(uris: List<Uri>): Int = withContext(Dispatchers.IO) {
-        val tracks = local.import(uris)
-        dao.saveTracks(tracks)
-        tracks.size
+    suspend fun import(uri: Uri): LocalImportItem = withContext(Dispatchers.IO) {
+        val track = try {
+            local.import(uri)
+        } catch (_: SecurityException) {
+            return@withContext LocalImportItem(failure = "${local.fileName(uri)} · File access was denied.")
+        } catch (_: IOException) {
+            return@withContext LocalImportItem(failure = "${local.fileName(uri)} · Could not open the file.")
+        }
+        val alreadyAdded = dao.track(track.id) != null
+        dao.saveTracks(listOf(track))
+        LocalImportItem(alreadyAdded)
+    }
+
+    suspend fun audioDetails(uri: Uri): AudioDetails = withContext(Dispatchers.IO) {
+        local.details(uri)
     }
 
     suspend fun replaceDriveLibrary(account: String, tracks: List<Track>) {

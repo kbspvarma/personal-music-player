@@ -17,6 +17,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.android.gms.common.AccountPicker
 import com.personalmusic.player.playback.PlaybackService
+import com.personalmusic.player.ui.DriveImportFeedback
 import com.personalmusic.player.ui.LibraryViewModel
 import com.personalmusic.player.ui.TuneSphereScreen
 
@@ -61,7 +62,10 @@ class MainActivity : ComponentActivity() {
             .setAlwaysShowAccountPicker(true)
             .build()
         runCatching { accountPicker.launch(AccountPicker.newChooseAccountIntent(options)) }
-            .onFailure { model.message.value = "Google account selection requires Google Play services." }
+            .onFailure {
+                model.driveImport.value = DriveImportFeedback("Could not open Google account selection.",
+                    listOf("Make sure Google Play services is available on this device."))
+            }
     }
 
     override fun onDestroy() {

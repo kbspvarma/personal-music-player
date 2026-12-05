@@ -5,32 +5,63 @@ import android.content.Intent
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
+import java.io.FileNotFoundException
+
+data class AudioDetails(
+    val title: String? = null,
+    val artist: String? = null,
+    val album: String? = null,
+    val durationMs: Long? = null,
+    val fileName: String? = null,
+    val sizeBytes: Long? = null,
+)
 
 class LocalMusicSource(private val context: Context) {
-    fun import(uris: List<Uri>): List<Track> = uris.distinct().mapNotNull { uri ->
-        runCatching {
-            context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            track(uri)
-        }.getOrNull()
+    fun import(uri: Uri): Track {
+        val resolver = context.contentResolver
+        resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        (resolver.openFileDescriptor(uri, "r") ?: throw FileNotFoundException()).close()
+        return track(uri)
     }
 
+    fun fileName(uri: Uri): String = fileDetails(uri).fileName ?: uri.lastPathSegment ?: "Selected file"
+
     fun track(uri: Uri): Track {
-        val fileName = runCatching {
-            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-                ?.use { if (it.moveToFirst()) it.getString(0) else null }
-        }.getOrNull()
+        val details = details(uri)
+        val id = uri.toString()
+        return Track(id, details.title ?: details.fileName ?: uri.lastPathSegment ?: "Unknown track",
+            id, details.artist.orEmpty(), size = details.sizeBytes)
+    }
+
+    fun details(uri: Uri): AudioDetails {
+        val file = fileDetails(uri)
         val retriever = MediaMetadataRetriever()
-        val metadata = try {
+        return try {
             runCatching {
                 retriever.setDataSource(context, uri)
-                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE) to
-                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
-            }.getOrNull()
+                file.copy(
+                    title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)?.takeIf(String::isNotBlank),
+                    artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)?.takeIf(String::isNotBlank),
+                    album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)?.takeIf(String::isNotBlank),
+                    durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull(),
+                )
+            }.getOrDefault(file)
         } finally {
             runCatching { retriever.release() }
         }
-        val title = metadata?.first?.takeIf(String::isNotBlank)
-            ?: fileName ?: uri.lastPathSegment ?: "Unknown track"
-        return Track(uri.toString(), title, uri.toString(), metadata?.second.orEmpty())
     }
+
+    private fun fileDetails(uri: Uri): AudioDetails = runCatching {
+        context.contentResolver.query(
+            uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null,
+        )?.use { cursor ->
+            if (!cursor.moveToFirst()) return@use null
+            val name = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            val size = cursor.getColumnIndex(OpenableColumns.SIZE)
+            AudioDetails(
+                fileName = if (name >= 0) cursor.getString(name) else null,
+                sizeBytes = if (size >= 0 && !cursor.isNull(size)) cursor.getLong(size) else null,
+            )
+        }
+    }.getOrNull() ?: AudioDetails()
 }

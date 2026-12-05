@@ -12,11 +12,40 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddToQueue
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlaylistAdd
+import androidx.compose.material.icons.filled.PlaylistPlay
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Smartphone
+import androidx.compose.material.icons.filled.SyncProblem
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -41,6 +70,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -55,8 +85,12 @@ import com.personalmusic.player.library.Playlist
 import com.personalmusic.player.library.Track
 import com.personalmusic.player.playback.mediaItem
 
-private enum class Section(val label: String) {
-    Songs("Songs"), Favourites("Favourites"), Playlists("Playlists"), Offline("Offline"), History("History"),
+private enum class Section(val label: String, val icon: ImageVector) {
+    Songs("Songs", Icons.Filled.MusicNote),
+    Favourites("Favourites", Icons.Filled.Favorite),
+    Playlists("Playlists", Icons.Filled.PlaylistPlay),
+    Offline("Offline", Icons.Filled.CloudDownload),
+    History("History", Icons.Filled.History),
 }
 
 private val day = lightColorScheme(primary = Color(0xFF28596D), secondary = Color(0xFF436459))
@@ -74,6 +108,8 @@ fun TuneSphereScreen(
     val library by model.library.collectAsStateWithLifecycle()
     val downloads by model.downloads.collectAsStateWithLifecycle()
     val busy by model.busy.collectAsStateWithLifecycle()
+    val localImport by model.localImport.collectAsStateWithLifecycle()
+    val driveImport by model.driveImport.collectAsStateWithLifecycle()
     var sectionName by rememberSaveable { mutableStateOf(Section.Songs.name) }
     val section = Section.valueOf(sectionName)
     var query by rememberSaveable { mutableStateOf("") }
@@ -83,6 +119,7 @@ fun TuneSphereScreen(
     var editingPlaylist by remember { mutableStateOf(false) }
     var playlistDraft by remember { mutableStateOf<Playlist?>(null) }
     var addTrack by remember { mutableStateOf<Track?>(null) }
+    var infoTrackId by rememberSaveable { mutableStateOf<String?>(null) }
     val playlist = library.playlists.firstOrNull { it.id == playlistId }
     val snackbar = remember { SnackbarHostState() }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { model.import(it) }
@@ -106,7 +143,9 @@ fun TuneSphereScreen(
             snackbarHost = { SnackbarHost(snackbar) },
             bottomBar = {
                 if (playback.hasMedia || playback.error != null) {
-                    PlayerBar(playback, controller, { showingQueue = true })
+                    val playingTrackId = playback.mediaId?.takeIf { id -> library.tracks.any { it.id == id } }
+                    PlayerBar(playback, controller, { showingQueue = true },
+                        playingTrackId?.let { id -> { infoTrackId = id } })
                 }
             },
         ) { padding ->
@@ -118,14 +157,22 @@ fun TuneSphereScreen(
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(settings.label, Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
-                            TextButton(onClick = { settingsOpen = true }) { Text("Settings") }
+                            IconAction(Icons.Filled.Settings, "Settings") { settingsOpen = true }
                         }
-                        Button(onClick = { picker.launch(arrayOf("audio/*")) }) { Text("Add local music") }
+                        Button(onClick = { picker.launch(arrayOf("audio/*")) }, enabled = localImport?.running != true) {
+                            IconLabel(Icons.Filled.FolderOpen, "Add local music")
+                        }
+                        localImport?.let { LocalImportCard(it) { model.localImport.value = null } }
+                        driveImport?.takeIf { !settingsOpen && it.issues.isNotEmpty() }?.let {
+                            DriveImportStatus(it) { model.driveImport.value = null }
+                        }
                         OutlinedTextField(query, { query = it }, label = { Text("Search music") },
+                            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                             singleLine = true, modifier = Modifier.fillMaxWidth())
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Section.entries.forEach { candidate ->
-                                FilterChip(section == candidate, { sectionName = candidate.name }, { Text(candidate.label) })
+                                FilterChip(section == candidate, { sectionName = candidate.name }, { Text(candidate.label) },
+                                    leadingIcon = { Icon(candidate.icon, contentDescription = null, modifier = Modifier.size(18.dp)) })
                             }
                         }
                         if (playbackFailed) Text("Playback service unavailable. Reopen TuneSphere to reconnect.",
@@ -141,11 +188,13 @@ fun TuneSphereScreen(
                                 }
                             }
                             FlowRow {
-                                TextButton(onClick = { playlistDraft = null; editingPlaylist = true }) { Text("New playlist") }
+                                TextButton(onClick = { playlistDraft = null; editingPlaylist = true }) {
+                                    IconLabel(Icons.Filled.PlaylistAdd, "New playlist")
+                                }
                                 if (playlist != null) {
-                                    TextButton(onClick = { playlistDraft = playlist; editingPlaylist = true }) { Text("Rename playlist") }
+                                    TextButton(onClick = { playlistDraft = playlist; editingPlaylist = true }) { IconLabel(Icons.Filled.Edit, "Rename playlist") }
                                     var confirmDelete by remember(playlist.id) { mutableStateOf(false) }
-                                    TextButton(onClick = { confirmDelete = true }) { Text("Delete playlist") }
+                                    TextButton(onClick = { confirmDelete = true }) { IconLabel(Icons.Filled.Delete, "Delete playlist") }
                                     if (confirmDelete) ConfirmDialog("Delete ${playlist.name}?", { confirmDelete = false }) {
                                         model.deletePlaylist(playlist.id)
                                         playlistId = null
@@ -160,7 +209,7 @@ fun TuneSphereScreen(
                     item {
                         var confirmClear by remember { mutableStateOf(false) }
                         TextButton(onClick = { confirmClear = true }, modifier = Modifier.padding(horizontal = 8.dp)) {
-                            Text("Clear history")
+                            IconLabel(Icons.Filled.Delete, "Clear history")
                         }
                         if (confirmClear) ConfirmDialog("Clear listening history?", { confirmClear = false }) {
                             model.clearHistory()
@@ -196,29 +245,37 @@ fun TuneSphereScreen(
                                 it.play()
                             }
                         }) {
+                        DropdownMenuItem(text = { Text("Show info") }, leadingIcon = { Icon(Icons.Filled.Info, null) },
+                            onClick = { close(); infoTrackId = track.id })
                         DropdownMenuItem(
+                            leadingIcon = { Icon(if (track.id in library.favourites) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, null) },
                             text = { Text(if (track.id in library.favourites) "Remove from favourites" else "Add to favourites") },
                             onClick = { close(); model.favourite(track.id, track.id !in library.favourites) },
                         )
-                        DropdownMenuItem(text = { Text("Add to playlist") }, onClick = { close(); addTrack = track })
+                        DropdownMenuItem(text = { Text("Add to playlist") }, leadingIcon = { Icon(Icons.Filled.PlaylistAdd, null) }, onClick = { close(); addTrack = track })
                         if (section == Section.Playlists && playlist != null) {
-                            DropdownMenuItem(text = { Text("Remove from this playlist") },
+                            DropdownMenuItem(text = { Text("Remove from this playlist") }, leadingIcon = { Icon(Icons.Filled.Remove, null) },
                                 onClick = { close(); model.removeFromPlaylist(playlist.id, track.id) })
                         }
-                        DropdownMenuItem(text = { Text("Add to queue") }, enabled = canPlay,
+                        DropdownMenuItem(text = { Text("Add to queue") }, leadingIcon = { Icon(Icons.Filled.AddToQueue, null) }, enabled = canPlay,
                             onClick = { close(); controller?.addMediaItem(track.mediaItem()) })
                         if (download.saved) {
-                            DropdownMenuItem(text = { Text("Remove offline copy") }, enabled = !download.working,
+                            DropdownMenuItem(text = { Text("Remove offline copy") }, leadingIcon = { Icon(Icons.Filled.Delete, null) }, enabled = !download.working,
                                 onClick = { close(); model.removeDownload(track.id) })
                         } else if (track.driveAccount != null && track.driveAccount == settings.account) {
                             DropdownMenuItem(text = { Text(if (download.error == null) "Download for offline playback" else "Retry download") },
+                                leadingIcon = { Icon(if (download.error == null) Icons.Filled.CloudDownload else Icons.Filled.Refresh, null) },
                                 enabled = !download.working, onClick = { close(); model.download(track) })
                         }
                     }
                 }
             }
         }
-        if (settingsOpen) SettingsDialog(settings, model, busy, pickAccount) { settingsOpen = false }
+        if (settingsOpen) SettingsDialog(settings, model, busy, driveImport, pickAccount) { settingsOpen = false }
+        library.tracks.firstOrNull { it.id == infoTrackId }?.let { track ->
+            SongInfoDialog(track, downloads[track.id] ?: DownloadStatus(),
+                playback.duration.takeIf { playback.mediaId == track.id }, model::songDetails) { infoTrackId = null }
+        }
         if (showingQueue) QueueDialog(playback, controller) { showingQueue = false }
         if (editingPlaylist) PlaylistEditor(playlistDraft, { editingPlaylist = false }) { name ->
             model.savePlaylist(playlistDraft, name)
@@ -233,12 +290,12 @@ fun TuneSphereScreen(
                         if (library.playlists.isEmpty()) Text("Create a playlist first.")
                         library.playlists.forEach { entry ->
                             TextButton(onClick = { model.addToPlaylist(entry.id, track.id); addTrack = null }) {
-                                Text(entry.name)
+                                IconLabel(Icons.Filled.PlaylistAdd, entry.name)
                             }
                         }
                     }
                 },
-                confirmButton = { TextButton(onClick = { addTrack = null }) { Text("Close") } },
+                confirmButton = { TextButton(onClick = { addTrack = null }) { IconLabel(Icons.Filled.Close, "Close") } },
             )
         }
     }
@@ -297,9 +354,10 @@ private fun TrackRow(
                 if (details.isNotEmpty()) Text(details, style = MaterialTheme.typography.bodySmall)
             }
         }
-        if (favourite) Text("♥", color = MaterialTheme.colorScheme.primary)
+        if (favourite) Icon(Icons.Filled.Favorite, contentDescription = "Favourite",
+            tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
         Box {
-            TextButton(onClick = { expanded = true }) { Text("More") }
+            IconAction(Icons.Filled.MoreVert, "More options for ${track.title}") { expanded = true }
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 MenuScope { expanded = false }.menu()
             }
@@ -314,6 +372,7 @@ private fun SettingsDialog(
     settings: Settings,
     model: LibraryViewModel,
     busy: Boolean,
+    driveImport: DriveImportFeedback?,
     pickAccount: () -> Unit,
     close: () -> Unit,
 ) {
@@ -329,33 +388,41 @@ private fun SettingsDialog(
                 Text("Appearance", style = MaterialTheme.typography.titleMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     AppTheme.entries.forEach { theme ->
-                        FilterChip(settings.theme == theme, { model.appearance(theme, settings.label) }, { Text(theme.name) })
+                        val icon = when (theme) {
+                            AppTheme.System -> Icons.Filled.Smartphone
+                            AppTheme.Light -> Icons.Filled.LightMode
+                            AppTheme.Dark -> Icons.Filled.DarkMode
+                        }
+                        FilterChip(settings.theme == theme, { model.appearance(theme, settings.label) }, { Text(theme.name) },
+                            leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp)) })
                     }
                 }
                 OutlinedTextField(label, { label = it.take(48) }, label = { Text("Display name") }, singleLine = true)
                 TextButton(enabled = label.trim() != settings.label, onClick = { model.appearance(settings.theme, label) }) {
-                    Text("Save display name")
+                    IconLabel(Icons.Filled.Save, "Save display name")
                 }
                 HorizontalDivider()
                 Text("Google Drive", style = MaterialTheme.typography.titleMedium)
                 Text(settings.account ?: "Connect a Google account to stream or download music from Drive.")
                 Button(onClick = pickAccount, enabled = !busy) {
-                    Text(if (settings.account == null) "Connect account" else "Choose or reconnect account")
+                    IconLabel(Icons.Filled.Person, if (settings.account == null) "Connect account" else "Reconnect account")
                 }
+                if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                driveImport?.let { DriveImportStatus(it) { model.driveImport.value = null } }
                 if (settings.account != null) {
                     OutlinedTextField(folders, { folders = it }, label = { Text("Drive folder links or IDs") },
                         supportingText = { Text("Enter one folder per line. Subfolders are included.") },
                         modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 4)
                     FlowRow {
-                        TextButton(onClick = { model.saveFolders(folders) }, enabled = !busy) { Text("Save folders") }
-                        TextButton(onClick = model::refreshDrive, enabled = !busy) { Text("Refresh") }
-                        TextButton(onClick = model::disconnect, enabled = !busy) { Text("Disconnect") }
+                        TextButton(onClick = { model.saveFolders(folders) }, enabled = !busy) { IconLabel(Icons.Filled.Save, "Save folders") }
+                        TextButton(onClick = model::refreshDrive, enabled = !busy) { IconLabel(Icons.Filled.Refresh, "Refresh") }
+                        TextButton(onClick = model::disconnect, enabled = !busy) { IconLabel(Icons.Filled.SyncProblem, "Disconnect") }
                     }
                 }
                 if (busy) Text("Connecting or reading Drive…")
             }
         },
-        confirmButton = { TextButton(onClick = close) { Text("Done") } },
+        confirmButton = { TextButton(onClick = close) { IconLabel(Icons.Filled.Check, "Done") } },
     )
 }
 
@@ -364,13 +431,13 @@ private fun PlaylistEditor(playlist: Playlist?, close: () -> Unit, save: (String
     var name by rememberSaveable { mutableStateOf(playlist?.name.orEmpty()) }
     AlertDialog(onDismissRequest = close, title = { Text(if (playlist == null) "New playlist" else "Rename playlist") },
         text = { OutlinedTextField(name, { name = it.take(80) }, label = { Text("Name") }, singleLine = true) },
-        confirmButton = { TextButton(onClick = { save(name) }, enabled = name.isNotBlank()) { Text("Save") } },
-        dismissButton = { TextButton(onClick = close) { Text("Cancel") } })
+        confirmButton = { TextButton(onClick = { save(name) }, enabled = name.isNotBlank()) { IconLabel(Icons.Filled.Save, "Save") } },
+        dismissButton = { TextButton(onClick = close) { IconLabel(Icons.Filled.Close, "Cancel") } })
 }
 
 @Composable
 private fun ConfirmDialog(title: String, close: () -> Unit, confirm: () -> Unit) {
     AlertDialog(onDismissRequest = close, title = { Text(title) },
-        confirmButton = { TextButton(onClick = confirm) { Text("Confirm") } },
-        dismissButton = { TextButton(onClick = close) { Text("Cancel") } })
+        confirmButton = { TextButton(onClick = confirm) { IconLabel(Icons.Filled.Check, "Confirm") } },
+        dismissButton = { TextButton(onClick = close) { IconLabel(Icons.Filled.Close, "Cancel") } })
 }

@@ -11,7 +11,27 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.QueueMusic
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconToggleButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -107,15 +127,20 @@ private fun PlaybackException.userMessage(): String = when {
     else -> "Could not play this track ($errorCodeName)."
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PlayerBar(state: PlaybackState, controller: MediaController?, showQueue: () -> Unit) {
+fun PlayerBar(
+    state: PlaybackState,
+    controller: MediaController?,
+    showQueue: () -> Unit,
+    showInfo: (() -> Unit)?,
+) {
     Surface(tonalElevation = 4.dp) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(state.title.ifBlank { "Now playing" }, Modifier.weight(1f),
                     maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                TextButton(onClick = showQueue) { Text("Queue (${state.queue.size})") }
+                showInfo?.let { IconAction(Icons.Filled.Info, "Now playing info", action = it) }
+                TextButton(onClick = showQueue) { IconLabel(Icons.Filled.QueueMusic, "Queue (${state.queue.size})") }
             }
             state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             var scrub by remember(state.mediaId) { mutableStateOf<Float?>(null) }
@@ -131,12 +156,18 @@ fun PlayerBar(state: PlaybackState, controller: MediaController?, showQueue: () 
                 )
                 Text("${DateUtils.formatElapsedTime(state.position / 1000)} / ${DateUtils.formatElapsedTime(state.duration / 1000)}",
                     style = MaterialTheme.typography.bodySmall)
-            } else if (state.loading) {
-                Text("Loading…")
             }
-            FlowRow(horizontalArrangement = Arrangement.Start) {
-                TextButton(enabled = state.previous, onClick = { controller?.seekToPreviousMediaItem() }) { Text("Previous") }
-                TextButton(enabled = state.hasMedia, onClick = {
+            if (state.loading) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Text("Buffering…", style = MaterialTheme.typography.bodySmall)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically) {
+                IconToggleButton(checked = state.shuffle, onCheckedChange = { controller?.shuffleModeEnabled = it }) {
+                    Icon(Icons.Filled.Shuffle, contentDescription = if (state.shuffle) "Shuffle on" else "Shuffle off")
+                }
+                IconAction(Icons.Filled.SkipPrevious, "Previous", state.previous) { controller?.seekToPreviousMediaItem() }
+                FilledIconButton(enabled = state.hasMedia, onClick = {
                     controller?.let {
                         when {
                             it.playerError != null || it.playbackState == Player.STATE_IDLE -> {
@@ -151,23 +182,32 @@ fun PlayerBar(state: PlaybackState, controller: MediaController?, showQueue: () 
                             else -> it.play()
                         }
                     }
-                }) { Text(if (state.error != null) "Retry" else if (state.playing) "Pause" else "Play") }
-                TextButton(enabled = state.next, onClick = { controller?.seekToNextMediaItem() }) { Text("Next") }
-                TextButton(onClick = { controller?.shuffleModeEnabled = !state.shuffle }) {
-                    Text(if (state.shuffle) "Shuffle on" else "Shuffle off")
+                }) {
+                    when {
+                        state.error != null -> Icon(Icons.Filled.Refresh, contentDescription = "Retry playback")
+                        state.playing -> Icon(Icons.Filled.Pause, contentDescription = "Pause")
+                        else -> Icon(Icons.Filled.PlayArrow, contentDescription = "Play")
+                    }
                 }
-                TextButton(onClick = {
+                IconAction(Icons.Filled.SkipNext, "Next", state.next) { controller?.seekToNextMediaItem() }
+                IconButton(onClick = {
                     controller?.repeatMode = when (state.repeat) {
                         Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ONE
                         Player.REPEAT_MODE_ONE -> Player.REPEAT_MODE_ALL
                         else -> Player.REPEAT_MODE_OFF
                     }
                 }) {
-                    Text(when (state.repeat) {
+                    val description = when (state.repeat) {
                         Player.REPEAT_MODE_ONE -> "Repeat one"
                         Player.REPEAT_MODE_ALL -> "Repeat all"
                         else -> "Repeat off"
-                    })
+                    }
+                    Icon(
+                        if (state.repeat == Player.REPEAT_MODE_ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
+                        contentDescription = description,
+                        tint = if (state.repeat == Player.REPEAT_MODE_OFF) MaterialTheme.colorScheme.onSurfaceVariant
+                            else MaterialTheme.colorScheme.primary,
+                    )
                 }
             }
         }
@@ -194,21 +234,22 @@ fun QueueDialog(state: PlaybackState, controller: MediaController?, close: () ->
                                     it.play()
                                 }
                             }) {
-                                Text(if (state.activeIndex == index) "Current · ${state.queue[index]}" else state.queue[index])
+                                IconLabel(Icons.Filled.PlayArrow,
+                                    if (state.activeIndex == index) "Current · ${state.queue[index]}" else state.queue[index])
                             }
                             FlowRow {
                                 TextButton(enabled = index > 0, onClick = { controller?.moveMediaItem(index, index - 1) }) {
-                                    Text("Move up")
+                                    IconLabel(Icons.Filled.KeyboardArrowUp, "Move up")
                                 }
                                 TextButton(enabled = index < state.queue.lastIndex,
-                                    onClick = { controller?.moveMediaItem(index, index + 1) }) { Text("Move down") }
-                                TextButton(onClick = { controller?.removeMediaItem(index) }) { Text("Remove") }
+                                    onClick = { controller?.moveMediaItem(index, index + 1) }) { IconLabel(Icons.Filled.KeyboardArrowDown, "Move down") }
+                                TextButton(onClick = { controller?.removeMediaItem(index) }) { IconLabel(Icons.Filled.Delete, "Remove") }
                             }
                         }
                     }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = close) { Text("Done") } },
+        confirmButton = { TextButton(onClick = close) { IconLabel(Icons.Filled.Check, "Done") } },
     )
 }

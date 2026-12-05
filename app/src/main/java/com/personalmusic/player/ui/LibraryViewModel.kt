@@ -8,9 +8,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.work.WorkInfo
 import com.personalmusic.player.AppTheme
+import com.personalmusic.player.drive.DriveHttpFailure
 import com.personalmusic.player.drive.OfflineDownloads
 import com.personalmusic.player.drive.parseFolders
 import com.personalmusic.player.graph
+import com.personalmusic.player.library.AudioDetails
 import com.personalmusic.player.library.Favourite
 import com.personalmusic.player.library.HistoryEntry
 import com.personalmusic.player.library.Playlist
@@ -47,6 +49,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     val settings = graph.settings.values
     val busy = MutableStateFlow(false)
     val message = MutableStateFlow<String?>(null)
+    val localImport = MutableStateFlow<LocalImportProgress?>(null)
+    val driveImport = MutableStateFlow<DriveImportFeedback?>(null)
     private var authorizingAccount: String? = null
 
     val library = combine(sourceTracks, dao.favourites(), dao.playlists(), dao.playlistTracks(), dao.history()) {
@@ -69,10 +73,48 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         run("Could not restore your music library") { graph.library.migrateLocalLibrary() }
     }
 
-    fun import(uris: List<Uri>) = run("Could not import music") {
-        if (uris.isEmpty()) return@run
-        val imported = graph.library.import(uris)
-        if (imported != uris.size) message.value = "Imported $imported of ${uris.size} selected files."
+    fun import(uris: List<Uri>) {
+        val selected = uris.distinct()
+        if (selected.isEmpty() || localImport.value?.running == true) return
+        var progress = LocalImportProgress(selected.size)
+        localImport.value = progress
+        run("Could not import music") {
+            try {
+                for (uri in selected) {
+                    val item = graph.library.import(uri)
+                    progress = when {
+                        item.failure != null -> progress.copy(failures = progress.failures + item.failure)
+                        item.alreadyAdded -> progress.copy(alreadyAdded = progress.alreadyAdded + 1)
+                        else -> progress.copy(added = progress.added + 1)
+                    }
+                    localImport.value = progress
+                }
+                progress = progress.copy(running = false)
+            } catch (failure: Exception) {
+                progress = progress.copy(running = false, stopped = true)
+                throw failure
+            } finally {
+                localImport.value = progress
+            }
+        }
+    }
+
+    suspend fun songDetails(track: Track, downloaded: Boolean): AudioDetails {
+        val fallback = AudioDetails(sizeBytes = track.size, fileName = track.title.takeIf { track.driveFileId != null })
+        val uri = when {
+            track.driveFileId == null -> Uri.parse(track.uri)
+            downloaded -> Uri.fromFile(graph.downloads.file(track.id))
+            else -> return fallback
+        }
+        val details = try {
+            graph.library.audioDetails(uri)
+        } catch (failure: CancellationException) {
+            throw failure
+        } catch (_: RuntimeException) {
+            return fallback
+        }
+        return details.copy(fileName = details.fileName ?: fallback.fileName,
+            sizeBytes = details.sizeBytes ?: fallback.sizeBytes)
     }
 
     fun favourite(id: String, enabled: Boolean) = run("Could not update favourites") {
@@ -106,7 +148,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         if (busy.value) return
         authorizingAccount = email
         busy.value = true
-        run("Could not connect to Google Drive") {
+        driveImport.value = null
+        run("Could not connect to Google Drive", drive = true) {
             try {
                 val result = graph.authorization.authorize(email)
                 val consent = result.pendingIntent
@@ -126,11 +169,13 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun finishAuthorization(data: Intent?, accepted: Boolean) {
         val email = authorizingAccount ?: return
-        run("Could not connect to Google Drive") {
+        run("Could not connect to Google Drive", drive = true) {
             try {
                 if (accepted) {
                     graph.authorization.finish(data)
                     connect(email)
+                } else {
+                    driveImport.value = DriveImportFeedback("Google Drive connection was cancelled.")
                 }
             } finally {
                 finishAuthorization()
@@ -147,19 +192,21 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         graph.settings.selectAccount(email)
         val folders = settings.value.folders
         if (folders.isNotEmpty()) refresh(email, folders)
-        else message.value = "Google Drive connected. Add a music folder to browse your tracks."
+        else driveImport.value = DriveImportFeedback("Google Drive connected. Add a music folder to browse your tracks.")
     }
 
     fun disconnect() {
-        if (!busy.value) graph.settings.selectAccount(null)
+        if (!busy.value) {
+            graph.settings.selectAccount(null)
+            driveImport.value = null
+        }
     }
 
     fun saveFolders(input: String) {
         val account = settings.value.account ?: return
         driveAction("Could not load Drive folders") {
             val folders = parseFolders(input)
-            refresh(account, folders)
-            graph.settings.selectFolders(account, folders)
+            if (refresh(account, folders)) graph.settings.selectFolders(account, folders)
         }
     }
 
@@ -169,10 +216,22 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         driveAction("Could not refresh Google Drive") { refresh(account, current.folders) }
     }
 
-    private suspend fun refresh(account: String, folders: Set<String>) {
-        val tracks = graph.drive.tracks(account, folders)
-        graph.library.replaceDriveLibrary(account, tracks)
-        message.value = "Found ${tracks.size} Drive ${if (tracks.size == 1) "track" else "tracks"}."
+    private suspend fun refresh(account: String, folders: Set<String>): Boolean {
+        val scan = graph.drive.scan(account, folders)
+        if (scan.catalogueComplete) graph.library.replaceDriveLibrary(account, scan.tracks)
+        else if (scan.tracks.isNotEmpty()) dao.saveTracks(scan.tracks)
+
+        val count = scan.tracks.size
+        val summary = when {
+            folders.isEmpty() -> "No Drive folders selected."
+            count == 0 && scan.issues.isNotEmpty() -> "No Drive songs could be added."
+            count == 0 -> "No audio files found in the selected Drive folders."
+            scan.issues.isNotEmpty() -> "$count Drive ${if (count == 1) "song loaded" else "songs loaded"}. Some items could not be added."
+            else -> "$count Drive ${if (count == 1) "song loaded" else "songs loaded"}."
+        }
+        val feedback = if (scan.catalogueComplete) summary else "$summary Your previous Drive library was kept."
+        driveImport.value = DriveImportFeedback(feedback, scan.issues)
+        return scan.catalogueComplete || scan.foldersRead > 0
     }
 
     fun download(track: Track) = run("Could not schedule the download") { graph.downloads.download(track) }
@@ -185,7 +244,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private fun driveAction(context: String, action: suspend () -> Unit) {
         if (busy.value) return
         busy.value = true
-        run(context) {
+        driveImport.value = null
+        run(context, drive = true) {
             try {
                 action()
             } finally {
@@ -194,15 +254,23 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun run(context: String, action: suspend () -> Unit) {
+    private fun run(context: String, drive: Boolean = false, action: suspend () -> Unit) {
         viewModelScope.launch {
             try {
                 action()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                val detail = failure.message?.takeIf { it.length <= 160 }
-                message.value = if (detail == null) context else "$context. $detail"
+                val detail = when ((failure as? DriveHttpFailure)?.status) {
+                    401, 403 -> "Check the selected Google account and reconnect it in Settings."
+                    429 -> "Drive is limiting requests. Try again shortly."
+                    else -> failure.message?.takeIf { it.length <= 160 }
+                }
+                if (drive) {
+                    driveImport.value = DriveImportFeedback(context, listOf(detail ?: "Try refreshing Drive."))
+                } else {
+                    message.value = if (detail == null) context else "$context. $detail"
+                }
             }
         }
     }
