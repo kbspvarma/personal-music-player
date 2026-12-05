@@ -18,8 +18,6 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
       - name: Check and build release APK
         env:
           TUNESPHERE_KEYSTORE_BASE64: ${{ secrets.TUNESPHERE_KEYSTORE_BASE64 }}
@@ -38,7 +36,7 @@ jobs:
           trap 'rm -f "$TUNESPHERE_KEYSTORE_FILE"' EXIT
           printf '%s' "$TUNESPHERE_KEYSTORE_BASE64" | base64 --decode > "$TUNESPHERE_KEYSTORE_FILE"
           unset TUNESPHERE_KEYSTORE_BASE64
-          gradle --no-daemon :app:lintRelease :app:testReleaseUnitTest :app:assembleRelease
+          ./gradlew --no-daemon :app:lintRelease :app:testReleaseUnitTest :app:assembleRelease
           cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/TuneSphere.apk"
           apk_signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
           test -x "$apk_signer"

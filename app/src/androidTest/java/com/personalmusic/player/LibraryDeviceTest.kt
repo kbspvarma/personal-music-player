@@ -155,7 +155,7 @@ class LibraryDeviceTest {
     }
 
     private suspend fun verifySystemControls(controller: MediaController) {
-        val power = context.getSystemService(PowerManager::class.java)
+        val power = requireNotNull(context.getSystemService(PowerManager::class.java))
         shell("input keyevent KEYCODE_SLEEP")
         try {
             withTimeout(5_000) {

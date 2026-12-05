@@ -4,11 +4,11 @@ TuneSphere is a personal Android music player for Android 8.0 and later. Import 
 
 ## Build and test
 
-Use JDK 17, Gradle 8.9, and Android SDK Platform 35 with Build Tools 35.0.0.
+Use JDK 17 and Android SDK Platform 35 with Build Tools 35.0.0. The wrapper downloads and verifies Gradle 8.9.
 
 ```sh
-gradle :app:lintDebug :app:testDebugUnitTest :app:assembleDebug
-gradle :app:connectedDebugAndroidTest
+./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug
+./gradlew :app:connectedDebugAndroidTest
 ```
 
 GitHub Actions builds the debug APK, runs emulator tests, and verifies release signing with a temporary test key. Install the CI debug APK with `adb install -r app-debug.apk`. Android requires matching signing certificates for updates, so a debug build and a release build of the same application ID cannot replace each other.
@@ -16,7 +16,7 @@ GitHub Actions builds the debug APK, runs emulator tests, and verifies release s
 ## Google Drive
 
 1. Enable the Google Drive API and configure the OAuth consent screen in a Google Cloud project. Add the Google accounts used for testing if the consent screen is in testing mode.
-2. Create an **Android** OAuth client for application ID `com.personalmusic.player` and the SHA-1 certificate fingerprint of the APK you install. Register a separate Android client for each signing certificate used with Drive. Run `gradle :app:signingReport` for local build fingerprints or use the certificate shown by `apksigner verify --print-certs TuneSphere.apk`.
+2. Create an **Android** OAuth client for application ID `com.personalmusic.player` and the SHA-1 certificate fingerprint of the APK you install. Register a separate Android client for each signing certificate used with Drive. Run `./gradlew :app:signingReport` for local build fingerprints or use the certificate shown by `apksigner verify --print-certs TuneSphere.apk`.
 3. On a device with Google Play services, open **Settings → Connect account** in TuneSphere and grant read-only Drive access. Add folder links or folder IDs, one per line, and choose **Save folders**. The app scans nested folders and remembers the folder selection independently for each account.
 4. Open a Drive track to stream it, or choose **More → Download for offline playback**. The **Offline** section shows saved audio, pending work, and failures. Saved tracks stay on this device and can be played after switching accounts or disconnecting. Use **Remove offline copy** to delete a copy.
 
