@@ -113,7 +113,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 if (result.hasResolution() && consent != null) {
                     resolve(consent)
                 } else {
-                    check(!result.accessToken.isNullOrEmpty()) { "Google did not grant Drive access." }
+                    graph.authorization.requireToken(result)
                     connect(email)
                     finishAuthorization()
                 }
@@ -129,7 +129,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         run("Could not connect to Google Drive") {
             try {
                 if (accepted) {
-                    graph.authorization.complete(data)
+                    graph.authorization.finish(data)
                     connect(email)
                 }
             } finally {

@@ -15,6 +15,8 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
+private const val DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.readonly"
+
 class DriveConsentRequired : IOException("Authorize this Google account in Drive settings.")
 
 class DriveAuthorization(context: Context) {
@@ -22,15 +24,15 @@ class DriveAuthorization(context: Context) {
 
     private fun request(email: String) = AuthorizationRequest.builder()
         .setAccount(Account(email, "com.google"))
-        .setRequestedScopes(listOf(Scope("https://www.googleapis.com/auth/drive.readonly")))
+        .setRequestedScopes(listOf(Scope(DRIVE_SCOPE)))
         .build()
 
     suspend fun authorize(email: String): AuthorizationResult = client.authorize(request(email)).await()
 
-    fun complete(data: Intent?): String = token(client.getAuthorizationResultFromIntent(data))
+    fun finish(data: Intent?) = requireToken(client.getAuthorizationResultFromIntent(data))
 
     fun accessToken(email: String): String = try {
-        token(Tasks.await(client.authorize(request(email)), 20, TimeUnit.SECONDS))
+        requireToken(Tasks.await(client.authorize(request(email)), 20, TimeUnit.SECONDS))
     } catch (failure: ExecutionException) {
         throw IOException("Google Drive authorization failed. Check Google Play services and the OAuth setup.", failure.cause)
     } catch (failure: TimeoutException) {
@@ -55,6 +57,8 @@ class DriveAuthorization(context: Context) {
         return accessToken(email)
     }
 
-    private fun token(result: AuthorizationResult): String =
-        result.accessToken?.takeIf { !result.hasResolution() } ?: throw DriveConsentRequired()
+    fun requireToken(result: AuthorizationResult): String {
+        if (result.hasResolution() || DRIVE_SCOPE !in result.grantedScopes.orEmpty()) throw DriveConsentRequired()
+        return result.accessToken?.takeIf { it.isNotBlank() } ?: throw DriveConsentRequired()
+    }
 }

@@ -40,7 +40,9 @@ jobs:
           unset TUNESPHERE_KEYSTORE_BASE64
           gradle --no-daemon :app:lintRelease :app:testReleaseUnitTest :app:assembleRelease
           cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/TuneSphere.apk"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/TuneSphere.apk"
+          apk_signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          test -x "$apk_signer"
+          "$apk_signer" verify --verbose --print-certs "$RUNNER_TEMP/TuneSphere.apk"
           (cd "$RUNNER_TEMP" && sha256sum TuneSphere.apk > TuneSphere.apk.sha256)
       - uses: actions/upload-artifact@v4
         with:

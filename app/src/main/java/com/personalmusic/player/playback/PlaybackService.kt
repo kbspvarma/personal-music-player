@@ -2,6 +2,8 @@ package com.personalmusic.player.playback
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.database.sqlite.SQLiteException
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -9,6 +11,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -42,8 +45,9 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         val network = OkHttpDataSource.Factory(graph.http)
         val upstream = DefaultDataSource.Factory(this, network)
+        val dataSource = DataSource.Factory { PlaybackDataSource(upstream.createDataSource(), graph) }
         val player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory { PlaybackDataSource(upstream.createDataSource(), graph) })
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
             .build()
         player.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
@@ -57,7 +61,13 @@ class PlaybackService : MediaSessionService() {
                 val id = player.currentMediaItem?.mediaId ?: return
                 if (player.isPlaying && played != id) {
                     played = id
-                    scope.launch { graph.library.played(id) }
+                    scope.launch {
+                        try {
+                            graph.library.played(id)
+                        } catch (failure: SQLiteException) {
+                            Log.w("TuneSphere", "Could not save listening history.", failure)
+                        }
+                    }
                 }
             }
         })
@@ -100,8 +110,9 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         scope.cancel()
         session?.let {
+            val player = it.player
             it.release()
-            it.player.release()
+            player.release()
         }
         session = null
         super.onDestroy()

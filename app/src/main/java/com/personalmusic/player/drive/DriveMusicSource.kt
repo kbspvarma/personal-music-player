@@ -11,6 +11,7 @@ import okhttp3.Request
 import okhttp3.Response
 import org.json.JSONObject
 import java.io.IOException
+import java.security.MessageDigest
 import kotlin.coroutines.coroutineContext
 
 private const val DRIVE_FILES = "https://www.googleapis.com/drive/v3/files"
@@ -25,12 +26,17 @@ internal fun driveMediaUrl(fileId: String) = DRIVE_FILES.toHttpUrl().newBuilder(
     .addQueryParameter("supportsAllDrives", "true")
     .build()
 
+internal fun accountKey(account: String): String = MessageDigest.getInstance("SHA-256")
+    .digest(account.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+
 internal fun driveTrackUri(account: String, fileId: String): Uri = Uri.Builder()
     .scheme(DRIVE_SCHEME)
     .authority("file")
-    .appendPath(account)
+    .appendPath(accountKey(account))
     .appendPath(fileId)
     .build()
+
+private data class DriveFolder(val id: String, val sharedDriveId: String?)
 
 class DriveMusicSource(
     private val auth: DriveAuthorization,
@@ -49,10 +55,7 @@ class DriveMusicSource(
             }
         }
 
-        val pending = ArrayDeque(folders)
-        val visited = mutableSetOf<String>()
-        val tracks = LinkedHashMap<String, Track>()
-        folders.forEach { folder ->
+        val pending = folders.mapTo(ArrayDeque()) { folder ->
             coroutineContext.ensureActive()
             val url = DRIVE_FILES.toHttpUrl().newBuilder()
                 .addPathSegment(folder)
@@ -63,30 +66,39 @@ class DriveMusicSource(
             if (details.optString("mimeType") != FOLDER_MIME || details.optBoolean("trashed")) {
                 throw IOException("A selected Drive ID does not refer to an available folder.")
             }
+            DriveFolder(folder, details.optString("driveId").ifEmpty { null })
         }
+        val visited = mutableSetOf<String>()
+        val tracks = LinkedHashMap<String, Track>()
         while (pending.isNotEmpty()) {
             val folder = pending.removeFirst()
-            if (!visited.add(folder)) continue
+            if (!visited.add(folder.id)) continue
             var page = ""
             do {
                 coroutineContext.ensureActive()
                 val url = DRIVE_FILES.toHttpUrl().newBuilder()
-                    .addQueryParameter("q", "trashed = false and '$folder' in parents")
+                    .addQueryParameter("q", "trashed = false and '${folder.id}' in parents")
                     .addQueryParameter("supportsAllDrives", "true")
                     .addQueryParameter("includeItemsFromAllDrives", "true")
                     .addQueryParameter("pageSize", "1000")
                     .addQueryParameter("fields", "nextPageToken,files(id,name,mimeType,size,capabilities(canDownload))")
-                    .apply { if (page.isNotEmpty()) addQueryParameter("pageToken", page) }
+                    .apply {
+                        folder.sharedDriveId?.let { driveId ->
+                            addQueryParameter("corpora", "drive")
+                            addQueryParameter("driveId", driveId)
+                        }
+                        if (page.isNotEmpty()) addQueryParameter("pageToken", page)
+                    }
                     .build()
                 val result = json(Request.Builder().url(url).build())
-                val files = result.optJSONArray("files")
-                for (index in 0 until (files?.length() ?: 0)) {
-                    val file = files!!.getJSONObject(index)
+                val files = result.getJSONArray("files")
+                for (index in 0 until files.length()) {
+                    val file = files.getJSONObject(index)
                     val id = file.getString("id")
                     val name = file.getString("name")
                     val mime = file.getString("mimeType")
                     if (mime == FOLDER_MIME) {
-                        pending.addLast(id)
+                        pending.addLast(DriveFolder(id, folder.sharedDriveId))
                     } else if (isAudio(mime, name) && file.optJSONObject("capabilities")?.optBoolean("canDownload") != false) {
                         val uri = driveTrackUri(account, id).toString()
                         tracks[id] = Track(uri, name, uri, driveAccount = account, driveFileId = id,

@@ -9,6 +9,7 @@ import androidx.media3.datasource.HttpDataSource
 import com.personalmusic.player.AppGraph
 import com.personalmusic.player.drive.DRIVE_SCHEME
 import com.personalmusic.player.drive.DriveConsentRequired
+import com.personalmusic.player.drive.accountKey
 import com.personalmusic.player.drive.driveMediaUrl
 import java.io.IOException
 
@@ -27,8 +28,9 @@ class PlaybackDataSource(
 
         val parts = uri.pathSegments
         if (uri.authority != "file" || parts.size != 2) throw IOException("Invalid Drive track.")
-        val (account, fileId) = parts
-        if (graph.settings.values.value.account != account) throw DriveConsentRequired()
+        val (trackAccountKey, fileId) = parts
+        val account = graph.settings.values.value.account ?: throw DriveConsentRequired()
+        if (accountKey(account) != trackAccountKey) throw DriveConsentRequired()
 
         val remote = dataSpec.withUri(Uri.parse(driveMediaUrl(fileId).toString()))
         fun openWith(token: String) = delegate.open(
