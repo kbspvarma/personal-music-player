@@ -4,6 +4,7 @@ import android.text.format.DateUtils
 import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -36,12 +37,14 @@ fun SongInfoDialog(
     LaunchedEffect(track, download.saved) {
         details = load(track, download.saved)
     }
+    val artwork = rememberSongArtwork(details?.artwork)
     val context = LocalContext.current
     AlertDialog(
         onDismissRequest = close,
         title = { Text("Song info") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (artwork != null) SongArtwork(artwork, Modifier.size(132.dp), "Album artwork")
                 InfoField("Title", details?.title ?: track.title)
                 (details?.artist ?: track.artist).takeIf(String::isNotBlank)?.let { InfoField("Artist", it) }
                 details?.album?.takeIf(String::isNotBlank)?.let { InfoField("Album", it) }

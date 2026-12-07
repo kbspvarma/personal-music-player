@@ -31,7 +31,7 @@ class LibraryRepository(
     }
 
     suspend fun audioDetails(uri: Uri): AudioDetails = withContext(Dispatchers.IO) {
-        local.details(uri)
+        local.details(uri, includeArtwork = true)
     }
 
     suspend fun replaceDriveLibrary(account: String, tracks: List<Track>) {

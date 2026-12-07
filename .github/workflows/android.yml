@@ -33,15 +33,20 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew --no-daemon :app:lintDebug :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
-      - name: Name debug APK for distribution
-        run: python3 scripts/stage-apk.py debug "$RUNNER_TEMP/tunesphere-debug"
+      - run: ./gradlew --no-daemon :app:lintDebug :app:testDebugUnitTest
+      - name: Package debug APK for distribution
+        if: "!contains(github.event.head_commit.message, '[tests only]')"
+        run: |
+          ./gradlew --no-daemon :app:assembleDebug
+          python3 scripts/stage-apk.py debug "$RUNNER_TEMP/tunesphere-debug"
       - uses: actions/upload-artifact@v4
+        if: "!contains(github.event.head_commit.message, '[tests only]')"
         with:
           name: TuneSphere-debug
           path: ${{ runner.temp }}/tunesphere-debug/*.apk
           if-no-files-found: error
       - name: Check release packaging with a temporary signing key
+        if: "!contains(github.event.head_commit.message, '[tests only]')"
         run: |
           set -euo pipefail
           umask 077

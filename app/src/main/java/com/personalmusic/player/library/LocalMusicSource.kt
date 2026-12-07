@@ -14,6 +14,7 @@ data class AudioDetails(
     val durationMs: Long? = null,
     val fileName: String? = null,
     val sizeBytes: Long? = null,
+    val artwork: ByteArray? = null,
 )
 
 class LocalMusicSource(private val context: Context) {
@@ -33,7 +34,7 @@ class LocalMusicSource(private val context: Context) {
             id, details.artist.orEmpty(), size = details.sizeBytes)
     }
 
-    fun details(uri: Uri): AudioDetails {
+    fun details(uri: Uri, includeArtwork: Boolean = false): AudioDetails {
         val file = fileDetails(uri)
         val retriever = MediaMetadataRetriever()
         return try {
@@ -44,6 +45,7 @@ class LocalMusicSource(private val context: Context) {
                     artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)?.takeIf(String::isNotBlank),
                     album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)?.takeIf(String::isNotBlank),
                     durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull(),
+                    artwork = if (includeArtwork) retriever.embeddedPicture else null,
                 )
             }.getOrDefault(file)
         } finally {

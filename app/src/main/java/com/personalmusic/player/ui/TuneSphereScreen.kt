@@ -59,8 +59,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -82,6 +80,7 @@ import kotlinx.coroutines.flow.collectLatest
 import com.personalmusic.player.AppTheme
 import com.personalmusic.player.Settings
 import com.personalmusic.player.drive.OfflineDownloads
+import com.personalmusic.player.library.AudioDetails
 import com.personalmusic.player.library.Playlist
 import com.personalmusic.player.library.Track
 import com.personalmusic.player.playback.mediaItem
@@ -93,9 +92,6 @@ private enum class Section(val label: String, val icon: ImageVector) {
     Offline("Offline", Icons.Filled.CloudDownload),
     History("History", Icons.Filled.History),
 }
-
-private val day = lightColorScheme(primary = Color(0xFF28596D), secondary = Color(0xFF436459))
-private val night = darkColorScheme(primary = Color(0xFF9ED1E7), secondary = Color(0xFFABD0BE))
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -117,6 +113,8 @@ fun TuneSphereScreen(
     var playlistId by rememberSaveable { mutableStateOf<Long?>(null) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var showingQueue by rememberSaveable { mutableStateOf(false) }
+    var showingNowPlaying by rememberSaveable { mutableStateOf(false) }
+    var favouritesByArtist by rememberSaveable { mutableStateOf(false) }
     var editingPlaylist by remember { mutableStateOf(false) }
     var playlistDraft by remember { mutableStateOf<Playlist?>(null) }
     var addTrack by remember { mutableStateOf<Track?>(null) }
@@ -125,9 +123,45 @@ fun TuneSphereScreen(
     val snackbar = remember { SnackbarHostState() }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { model.import(it) }
     val playback = rememberPlayback(controller)
-    val tracks = remember(library, settings.account, downloads, section, playlistId, query) {
-        library.visibleTracks(section, settings.account, downloads, playlistId, query.trim())
+    val tracks = remember(library, settings.account, downloads, section, playlistId, query, favouritesByArtist) {
+        val visible = library.visibleTracks(section, settings.account, downloads, playlistId, query.trim())
+        if (section == Section.Favourites && favouritesByArtist) {
+            visible.sortedWith(compareBy<Track, String>(String.CASE_INSENSITIVE_ORDER) { it.artist }
+                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+        } else visible
     }
+    val playableTracks = remember(tracks, downloads, settings.account) {
+        tracks.filter { it.available(settings.account, downloads[it.id] ?: DownloadStatus()) }
+    }
+    val membershipCounts = remember(library.memberships) { library.memberships.groupingBy { it.playlistId }.eachCount() }
+    val playingTrack = remember(library.tracks, playback.mediaId) {
+        library.tracks.firstOrNull { it.id == playback.mediaId }
+    }
+    val savedCopy = downloads[playingTrack?.id]?.saved == true
+    var playingDetails by remember(playingTrack, savedCopy) { mutableStateOf<AudioDetails?>(null) }
+    LaunchedEffect(playingTrack, savedCopy) {
+        playingDetails = playingTrack?.let { model.songDetails(it, savedCopy) }
+    }
+    val nowPlaying = playback.copy(
+        title = playback.title.ifBlank { playingDetails?.title ?: playingTrack?.title.orEmpty() },
+        artist = playback.artist.ifBlank { playingDetails?.artist ?: playingTrack?.artist.orEmpty() },
+        album = playback.album.ifBlank { playingDetails?.album.orEmpty() },
+    )
+    val artwork = rememberSongArtwork(playback.artwork ?: playingDetails?.artwork)
+
+    fun playTracks(index: Int, shuffle: Boolean? = null) {
+        if (index !in playableTracks.indices) return
+        controller?.let {
+            if (shuffle != null) it.shuffleModeEnabled = shuffle
+            it.setMediaItems(playableTracks.map(Track::mediaItem), index, C.TIME_UNSET)
+            it.prepare()
+            it.play()
+        }
+    }
+
+    fun playCollection(shuffle: Boolean) = playTracks(
+        if (shuffle) playableTracks.indices.randomOrNull() ?: 0 else 0, shuffle,
+    )
 
     LaunchedEffect(model, snackbar) {
         model.message.collectLatest { text ->
@@ -139,14 +173,13 @@ fun TuneSphereScreen(
     }
 
     val dark = settings.theme == AppTheme.Dark || (settings.theme == AppTheme.System && isSystemInDarkTheme())
-    MaterialTheme(colorScheme = if (dark) night else day) {
+    MaterialTheme(colorScheme = if (dark) tuneSphereDark else tuneSphereLight) {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbar) },
             bottomBar = {
                 if (playback.hasMedia || playback.error != null) {
-                    val playingTrackId = playback.mediaId?.takeIf { id -> library.tracks.any { it.id == id } }
-                    PlayerBar(playback, controller, { showingQueue = true },
-                        playingTrackId?.let { id -> { infoTrackId = id } })
+                    PlayerBar(nowPlaying, controller, artwork,
+                        showNowPlaying = { showingNowPlaying = true }, showQueue = { showingQueue = true })
                 }
             },
         ) { padding ->
@@ -182,12 +215,10 @@ fun TuneSphereScreen(
                 }
                 if (section == Section.Playlists) {
                     item {
-                        Column(Modifier.padding(horizontal = 16.dp)) {
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                library.playlists.forEach { entry ->
-                                    FilterChip(playlistId == entry.id, { playlistId = entry.id }, { Text(entry.name) })
-                                }
-                            }
+                        Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            PlaylistCards(library.playlists, membershipCounts, playlistId) { playlistId = it.id }
+                            if (playlist != null) CollectionHeader(playlist.name, tracks.size, favourites = false,
+                                canPlay = controller != null && playableTracks.isNotEmpty(), play = ::playCollection)
                             FlowRow {
                                 TextButton(onClick = { playlistDraft = null; editingPlaylist = true }) {
                                     IconLabel(Icons.Filled.PlaylistAdd, "New playlist")
@@ -202,6 +233,18 @@ fun TuneSphereScreen(
                                         confirmDelete = false
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+                if (section == Section.Favourites) {
+                    item {
+                        Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CollectionHeader("Favourites", tracks.size, favourites = true,
+                                canPlay = controller != null && playableTracks.isNotEmpty(), play = ::playCollection)
+                            if (tracks.size > 1) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(!favouritesByArtist, { favouritesByArtist = false }, { Text("By title") })
+                                FilterChip(favouritesByArtist, { favouritesByArtist = true }, { Text("By artist") })
                             }
                         }
                     }
@@ -236,16 +279,7 @@ fun TuneSphereScreen(
                     val download = downloads[track.id] ?: DownloadStatus()
                     val canPlay = controller != null && track.available(settings.account, download)
                     TrackRow(track, download, track.id in library.favourites, canPlay,
-                        track.id == playback.mediaId, play = {
-                            controller?.let {
-                                val queue = tracks.filter { item ->
-                                    item.available(settings.account, downloads[item.id] ?: DownloadStatus())
-                                }
-                                it.setMediaItems(queue.map(Track::mediaItem), queue.indexOf(track), C.TIME_UNSET)
-                                it.prepare()
-                                it.play()
-                            }
-                        }) {
+                        track.id == playback.mediaId, play = { playTracks(playableTracks.indexOf(track)) }) {
                         DropdownMenuItem(text = { Text("Show info") }, leadingIcon = { Icon(Icons.Filled.Info, null) },
                             onClick = { close(); infoTrackId = track.id })
                         DropdownMenuItem(
@@ -276,6 +310,14 @@ fun TuneSphereScreen(
         library.tracks.firstOrNull { it.id == infoTrackId }?.let { track ->
             SongInfoDialog(track, downloads[track.id] ?: DownloadStatus(),
                 playback.duration.takeIf { playback.mediaId == track.id }, model::songDetails) { infoTrackId = null }
+        }
+        if (showingNowPlaying && nowPlaying.hasMedia) {
+            NowPlayingDialog(
+                nowPlaying, controller, artwork,
+                showInfo = playingTrack?.let { track -> { showingNowPlaying = false; infoTrackId = track.id } },
+                showQueue = { showingNowPlaying = false; showingQueue = true },
+                close = { showingNowPlaying = false },
+            )
         }
         if (showingQueue) QueueDialog(playback, controller) { showingQueue = false }
         if (editingPlaylist) PlaylistEditor(playlistDraft, { editingPlaylist = false }) { name ->
