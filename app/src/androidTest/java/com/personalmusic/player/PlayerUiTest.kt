@@ -79,13 +79,13 @@ class PlayerUiTest {
         compose.onNodeWithContentDescription("Queue options for Third").performClick()
         compose.onNodeWithText("Move to top").performClick()
         compose.runOnIdle { assertEquals(2 to 0, movement) }
-        val first = compose.onNodeWithText("First")
-        val dy = compose.onNodeWithText("Third").fetchSemanticsNode().boundsInRoot.center.y -
+        val first = compose.onNodeWithContentDescription("Drag First")
+        val dy = compose.onNodeWithContentDescription("Drag Third").fetchSemanticsNode().boundsInRoot.center.y -
             first.fetchSemanticsNode().boundsInRoot.center.y
         first.performTouchInput {
             down(center)
-            advanceEventTime(700)
-            moveBy(Offset(0f, dy), delayMillis = 100)
+            moveBy(Offset(0f, dy / 2))
+            moveBy(Offset(0f, dy / 2))
             up()
         }
         compose.runOnIdle { assertEquals(0 to 2, movement) }

@@ -1,6 +1,7 @@
 package com.personalmusic.player.ui
 
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -37,12 +39,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
@@ -97,6 +102,8 @@ internal fun QueueEditor(
     val density = LocalDensity.current
     val edge = with(density) { 42.dp.toPx() }
     val speed = with(density) { 12.dp.toPx() }
+    val handleWidth = with(density) { 44.dp.toPx() }
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     LaunchedEffect(drag?.from, edge, speed) {
         while (drag != null) {
             withFrameNanos { }
@@ -118,32 +125,40 @@ internal fun QueueEditor(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (canEdit) Text("Touch and hold a row, then drag it to reorder.", style = MaterialTheme.typography.bodySmall)
+        if (canEdit) Text("Drag the handle to reorder songs.", style = MaterialTheme.typography.bodySmall)
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).pointerInput(songs, canEdit) {
+            modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).pointerInput(songs, canEdit, rtl, handleWidth) {
                 if (!canEdit) return@pointerInput
-                detectDragGesturesAfterLongPress(
-                    onDragStart = { touch ->
-                        val item = listState.layoutInfo.visibleItemsInfo.firstOrNull {
-                            touch.y >= it.offset && touch.y < it.offset + it.size
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val fromHandle = if (rtl) down.position.x >= size.width - handleWidth else down.position.x < handleWidth
+                    if (!fromHandle) return@awaitEachGesture
+                    val from = listState.layoutInfo.visibleItemsInfo.firstOrNull {
+                        down.position.y >= it.offset && down.position.y < it.offset + it.size
+                    }?.index ?: return@awaitEachGesture
+                    down.consume()
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (change.isConsumed) break
+                            change.consume()
+                            if (!change.pressed) {
+                                val finished = drag
+                                if (finished != null && finished.from != finished.to) moveCurrent(finished.from, finished.to)
+                                break
+                            }
+                            val y = change.position.y
+                            if (drag != null || kotlin.math.abs(y - down.position.y) >= viewConfiguration.touchSlop) {
+                                val destination = listState.layoutInfo.dropIndex(y) ?: drag?.to ?: from
+                                drag = QueueDrag(from, destination, y)
+                            }
                         }
-                        if (item != null) drag = QueueDrag(item.index, item.index, touch.y)
-                    },
-                    onDrag = { _, amount ->
-                        drag?.let {
-                            val y = it.pointerY + amount.y
-                            val destination = listState.layoutInfo.dropIndex(y) ?: it.to
-                            drag = it.copy(to = destination, pointerY = y)
-                        }
-                    },
-                    onDragCancel = { drag = null },
-                    onDragEnd = {
-                        val finished = drag
+                    } finally {
                         drag = null
-                        if (finished != null && finished.from != finished.to) moveCurrent(finished.from, finished.to)
-                    },
-                )
+                    }
+                }
             },
             verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
@@ -191,8 +206,12 @@ private fun QueueRow(
             else -> colors.surfaceContainerHigh
         },
     ) {
-        Row(Modifier.padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (canEdit) Icon(Icons.Filled.DragHandle, contentDescription = null)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (canEdit) {
+                Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.DragHandle, contentDescription = "Drag ${song.title}")
+                }
+            }
             TextButton(onClick = play, modifier = Modifier.weight(1f)) {
                 Column(Modifier.fillMaxWidth()) {
                     Text(song.title, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
